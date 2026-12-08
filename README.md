@@ -839,6 +839,9 @@ without complaint and look like the model being bad:
 | `taomate_fl2va_3step` | 3 · euler · sigmas `1.0, 0.961165, 0.853333, 0.0` | the full fl2va checkpoint with the TaoMate LoRA at 1.0 |
 | `hyperflow_8step` | 8 · euler · `hyperflow` | either branch, non-pruned, with ComfyUI-HyperFlow's LoRA loader |
 | `pika_h3_flex_6step` | 6 · lcm · sigmas `1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0` | either branch, with Pika H3 Flex's ref2va or fl2va LoRA at 1.0 (the pruned checkpoints are fine: it patches attention and MLP only) |
+| `pi_h3_2step` | 2 · euler · sigmas `0.993767, 0.86534, 0.0` | the pruned fl2va checkpoint with pi-H3's 2-step adapter, loaded by ComfyUI-piFlow's Load LakonLab Adapter at 1.0 |
+| `pi_h3_4step` | 4 · euler · sigmas `0.99654, 0.964451, 0.899297, 0.695652, 0.0` | the same with pi-H3's 4-step adapter: the authors' best quality |
+| `fasth3_v2_8step` | 8 · euler · sigmas `0.9999, 0.985788, 0.967575, 0.943168, 0.909091, 0.857143, 0.769231, 0.588235, 0.0` | FastH3 8-Step V2 (pruned, text to video), slate `shift_video` 10, Model Sparse Attention (vsa, keep 20) |
 | `h3_base` | 20 · res_multistep · simple | the undistilled checkpoints |
 | `custom` | the widgets, or a hand-written `sigmas` | anything else |
 
@@ -854,6 +857,16 @@ Pika samples `lcm`: a fresh noise draw at every step, which its six intervals
 were distilled against; Pika's README says plain six-step Euler is not the same.
 `lcm` is on every sampler list in the pack (the slate, `custom`, Retake, Still),
 appended so the values saved graphs hold stay where they were.
+
+pi-H3's schedules are what ComfyUI-piFlow's `pi-Flow Scheduler` computes on H3
+(`max_raw_t` 0.93 at 2 steps and 0.96 at 4, `final_step_size_scale` 0.6, shift 12).
+Its **DWD** adapters predict the frames themselves inside the last step, so on a
+model carrying a DWD head Pulse Render takes the frames from ComfyUI-piFlow's
+`DWD Decode` and skips the VAE decode; the audio is still decoded by the audio
+VAE. The head is part of the patch fingerprint, so a DWD film never reuses a
+segment the VAE decoded. FastH3 V2's ladder is FastVideo's trained DMD rungs
+999 … 125 at video shift 10: set the slate's `shift_video` to 10, because H3
+derives each window's audio schedule through it.
 
 ### Pulse Character
 

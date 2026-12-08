@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### pi-H3 and FastH3 V2 recipes; pi-H3's frames from its DWD head
+
+pi-H3 (Lakonik/pi-H3) samples H3 in 2 or 4 steps, and its DWD adapters predict
+the frames inside the last step, with no VAE decoder.
+
+- Pulse Recipe gains `pi_h3_2step` and `pi_h3_4step`: Euler on the schedule
+  ComfyUI-piFlow's `pi-Flow Scheduler` computes on H3 (`max_raw_t` 0.93 / 0.96,
+  `final_step_size_scale` 0.6, shift 12).
+- It also gains `fasth3_v2_8step`: FastH3 8-Step V2's trained DMD ladder at
+  video shift 10, stepped with Euler as FastVideo's pipeline does.
+- `render.sample` takes the frames from ComfyUI-piFlow's `DWD Decode` when the
+  model carries a DWD head (`fingerprint.dwd_head_present`), and decodes with
+  the VAE otherwise. The audio is decoded by the audio VAE either way.
+- The DWD head is in the patch descriptor as `dwd`, written only when present.
+  A DWD film never reuses a VAE-decoded segment, and the report names the head.
+- The report names what is off-recipe:
+  - pi-H3 without an adapter, on a ref2va window, or on top of HyperFlow;
+  - a DWD head under any other recipe;
+  - FastH3 V2 on a ref2va window or without VSA.
+- Tests: `tests/test_pi_h3.py`.
+
 ### Pulse Resolve Deliver: 1080p, 2K and 4K from one Resolve session
 
 Pulse Resolve Super Scale delivers one size per run. **Pulse Resolve Deliver**

@@ -14,6 +14,11 @@ agree with each other:
     `hyperflow` scheduler.
   * Pika H3 Flex (a LoRA per branch) wants 6 steps on its own schedule with fresh
     noise between them -- ComfyUI's `lcm` sampler, not Euler.
+  * pi-H3 (an adapter on the pruned fl2va checkpoint) wants 2 or 4 Euler steps on
+    pi-Flow's schedule, and its DWD adapters decode the video themselves at the
+    last step -- Pulse Render skips the VAE decode for them.
+  * FastH3 8-Step V2 (a pruned t2va DMD student) wants its trained eight-rung
+    ladder at its own video shift of 10, not H3's 12.
 
 A film that opens on FastH3-Omni and carries on in TaoMate needs two of those at
 once. A recipe is one of them, and PulseSlate takes one per branch.
@@ -31,6 +36,13 @@ Every number here was read from the model's own release, not inferred:
     1000/750/500/250/100/40/0 at shift 12, "with fresh intermediate noise", and
     "generic six-step Euler sampling is not equivalent"), and Comfy-Org's Pika
     templates, which sample `lcm` on those knots shifted: the sigmas below.
+  * pi-H3: ComfyUI-piFlow's `pi-Flow Scheduler` as its pi-H3 workflows set it
+    (Lakonik/pi-H3) -- raw t from `max_raw_t` (0.93 at 2 steps, 0.96 at 4) down
+    to a last step 0.6 the size of the others, each mapped to a sigma by H3's
+    video shift 12 -- sampled with Euler on SamplerCustomAdvanced.
+  * FastH3 V2: FastVideo's `basic_fasth3_8step.py` -- DMD rungs
+    999/874/749/624/500/375/250/125 at video/audio shifts 10/3, VSA at 80%
+    sparsity -- stepped with Euler, as FastVideo's H3 pipeline steps it.
 
 Pure stdlib -- the node layer reads the model's traits (it needs torch for that)
 and this module only decides what they mean.
@@ -43,6 +55,9 @@ __all__ = [
     "RECIPE_NAMES",
     "RECIPE_CUSTOM",
     "PIKA_FLEX_6STEP_SIGMAS",
+    "PI_H3_2STEP_SIGMAS",
+    "PI_H3_4STEP_SIGMAS",
+    "FASTH3_V2_8STEP_SIGMAS",
     "TAOMATE_3STEP_SIGMAS",
     "RecipeError",
     "make_recipe",
@@ -59,6 +74,21 @@ TAOMATE_3STEP_SIGMAS = (1.0, 0.961165, 0.853333, 0.0)
 #: shift 12. Sampled with `lcm` -- a fresh noise draw at every step, as Pika's own
 #: sampler does -- because Euler on the same sigmas is a different sampler.
 PIKA_FLEX_6STEP_SIGMAS = (1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0)
+
+#: pi-H3's two schedules, what ComfyUI-piFlow's `pi-Flow Scheduler` computes on H3:
+#: raw t = linspace(max_raw_t, max_raw_t * 0.6 / (steps - 1 + 0.6), steps), with
+#: max_raw_t 0.93 at 2 steps and 0.96 at 4, each mapped to 12 t / (1 + 11 t) by
+#: H3's video shift 12, then 0. Euler steps them. A DWD adapter decodes the frames
+#: inside the step that ends at 0, which is why that step is the longest.
+PI_H3_2STEP_SIGMAS = (0.993767, 0.86534, 0.0)
+PI_H3_4STEP_SIGMAS = (0.99654, 0.964451, 0.899297, 0.695652, 0.0)
+
+#: FastH3 8-Step V2's trained ladder: DMD rungs 999/874/749/624/500/375/250/125
+#: under its own video shift 10 -- 10 t / (1 + 9 t) -- then 0. Euler steps them,
+#: as FastVideo's H3 pipeline does. The slate's shift_video must be 10 too: H3
+#: derives each window's audio schedule from the video one through that shift.
+FASTH3_V2_8STEP_SIGMAS = (0.9999, 0.985788, 0.967575, 0.943168, 0.909091, 0.857143,
+                          0.769231, 0.588235, 0.0)
 
 RECIPE_CUSTOM = "custom"
 
@@ -88,6 +118,26 @@ RECIPE_PRESETS = {
         "about": "Pika H3 Flex 6-step, on either branch: the Pika ref2va or fl2va LoRA "
                  "at 1.0 on the matching checkpoint (the pruned ones are fine -- the LoRA "
                  "patches attention and MLP only), lcm on its own six-interval schedule.",
+    },
+    "pi_h3_2step": {
+        "steps": 2, "sampler": "euler", "scheduler": "simple", "cfg": 1.0,
+        "sigmas": list(PI_H3_2STEP_SIGMAS), "branch": BRANCH_FL2VA,
+        "about": "pi-H3 2-step: the pruned fl2va checkpoint with pi-H3's 2-step adapter "
+                 "(ComfyUI-piFlow's Load LakonLab Adapter at 1.0), Euler on pi-Flow's "
+                 "schedule. A DWD adapter decodes the video at the last step: no VAE decode.",
+    },
+    "pi_h3_4step": {
+        "steps": 4, "sampler": "euler", "scheduler": "simple", "cfg": 1.0,
+        "sigmas": list(PI_H3_4STEP_SIGMAS), "branch": BRANCH_FL2VA,
+        "about": "pi-H3 4-step: as pi_h3_2step with pi-H3's 4-step adapter -- the "
+                 "authors' best-quality setting, twice the denoising time.",
+    },
+    "fasth3_v2_8step": {
+        "steps": 8, "sampler": "euler", "scheduler": "simple", "cfg": 1.0,
+        "sigmas": list(FASTH3_V2_8STEP_SIGMAS), "branch": BRANCH_FL2VA,
+        "about": "FastH3 8-Step V2 (FastVideo's pruned t2va DMD student): its trained "
+                 "eight-rung ladder at video shift 10 -- set the slate's shift_video to 10 "
+                 "-- with Model Sparse Attention (vsa, keep 20) on the model.",
     },
     "h3_base": {
         "steps": 20, "sampler": "res_multistep", "scheduler": "simple", "cfg": 1.0,
@@ -176,7 +226,7 @@ def recipe_warnings(recipe, traits, branch):
     `traits` is what the node layer read off the model: `pdd_heads` (FastH3's
     stacked output heads), `curve_form` (a pruned checkpoint), `vsa` / `sparse`
     (core's sparse attention), `hyperflow` (its adapter), `lora` (any weight
-    patch). Missing keys read as "not detected".
+    patch), `dwd` (a pi-H3 DWD head). Missing keys read as "not detected".
     """
     traits = traits or {}
     out = []
@@ -237,6 +287,38 @@ def recipe_warnings(recipe, traits, branch):
             "%s: the model carries HyperFlow and the recipe is Pika H3 Flex's. They are "
             "two different distillations of H3, each trained on its own schedule; load "
             "one of them, not both." % label)
+    pi_h3 = str(recipe.get("name") or "").startswith("pi_h3_")
+    if pi_h3 and not traits.get("lora"):
+        out.append(
+            "%s: pi-H3's %s-step schedule is set, but no adapter was found on the model. "
+            "Without it %s steps leave the frame unfinished -- load "
+            "pi_h3_%sstep_dwd_adapter with ComfyUI-piFlow's Load LakonLab Adapter at 1.0."
+            % (label, recipe.get("steps"), recipe.get("steps"), recipe.get("steps")))
+    if pi_h3 and branch != BRANCH_FL2VA:
+        out.append(
+            "%s: pi-H3 is an fl2va adapter (text, first and last frame), and this recipe "
+            "is on the %s branch." % (label, branch))
+    if pi_h3 and traits.get("hyperflow"):
+        out.append(
+            "%s: the model carries HyperFlow and the recipe is pi-H3's. They are two "
+            "different distillations of H3; load one of them, not both." % label)
+    if traits.get("dwd") and not pi_h3 and not (
+            recipe.get("name") == RECIPE_CUSTOM and recipe.get("sigmas")):
+        out.append(
+            "%s: the model carries a pi-H3 DWD head, which decodes the frames at the last "
+            "step of a 2- or 4-step pi-H3 schedule, and the recipe is %r. Use pi_h3_2step "
+            "or pi_h3_4step, the one that matches the adapter."
+            % (label, recipe.get("name") or "the slate's widgets"))
+    if recipe.get("name") == "fasth3_v2_8step" and branch != BRANCH_FL2VA:
+        out.append(
+            "%s: FastH3 V2 is a text-to-video student of the fl2va checkpoint, and this "
+            "recipe is on the %s branch. For references use FastH3-Omni "
+            "(fasth3_omni_8step)." % (label, branch))
+    if recipe.get("name") == "fasth3_v2_8step" and not traits.get("vsa"):
+        out.append(
+            "%s: FastH3 V2 was distilled with VSA attention at 80%% sparsity, and no Model "
+            "Sparse Attention (vsa) patch was found on it. Chain Model Attention Backend -> "
+            "Model Sparse Attention (vsa, keep 20) before PulseSlate." % label)
     return out
 
 

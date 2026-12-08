@@ -75,6 +75,7 @@ from .comfyui_pulse_studio.constants import (
 )
 from .comfyui_pulse_studio.fingerprint import (
     describe_model_patches,
+    dwd_head_present,
     patch_fingerprint,
     patch_warnings,
 )
@@ -632,6 +633,7 @@ def _model_traits(model):
     traits["vsa"] = bool(sparse.get("vsa"))
     traits["hyperflow"] = bool((descriptor.get("hyperflow") or {}).get("present"))
     traits["lora"] = bool((descriptor.get("weight_patches") or {}).get("present"))
+    traits["dwd"] = dwd_head_present(model)
     return traits
 
 

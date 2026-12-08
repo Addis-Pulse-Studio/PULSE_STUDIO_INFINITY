@@ -75,6 +75,7 @@ from .comfyui_pulse_studio.constants import (
 )
 from .comfyui_pulse_studio.fingerprint import (
     describe_model_patches,
+    dwd_head_present,
     model_fingerprint,
     patch_fingerprint,
     patch_warnings,
@@ -164,6 +165,24 @@ def _require_scheduler(scheduler):
             "on the model with its 'HyperFlow LoRA Loader'.")
 
 
+def _dwd_decode_node(model):
+    """ComfyUI-piFlow's `DWD Decode`, when `model` carries a pi-H3 DWD head; else None.
+
+    A DWD adapter predicts the frames themselves inside the last step of its
+    schedule and files them under the latent that sampling run returned, so the
+    video skips the VAE decoder: faster, and the output the adapter was trained to
+    give. Its last-step latent is not meant for the VAE.
+    """
+    if not dwd_head_present(model):
+        return None
+    from nodes import NODE_CLASS_MAPPINGS
+    node = NODE_CLASS_MAPPINGS.get("DWD Decode")
+    if node is None:  # pragma: no cover - a DWD head without the pack that made it
+        log.warning("[PulseStudio] the model carries a pi-H3 DWD head but ComfyUI-piFlow's "
+                    "DWD Decode is not registered; decoding with the VAE instead.")
+    return node
+
+
 def sample(model, positive, latent, seed, steps, sampler_name, scheduler,
            vae, audio_vae, cfg=1.0, clip=None, sigmas=None):
     """One real H3 call: noise -> guider -> sigmas -> sample -> decode both streams.
@@ -171,6 +190,10 @@ def sample(model, positive, latent, seed, steps, sampler_name, scheduler,
     `sigmas` is a hand-written schedule (a Pulse Recipe's), sampled exactly as
     written -- what ComfyUI's ManualSigmas hands SamplerCustomAdvanced. Without
     one the schedule comes from BasicScheduler by name, as it always has.
+
+    The video is decoded by the VAE, except on a model with a pi-H3 DWD head,
+    whose frames come from that head (`_dwd_decode_node`). The audio is always
+    decoded by the audio VAE.
     """
     noise = unpack(execute_node(stock("RandomNoise"), noise_seed=seed))[0]
 
@@ -191,7 +214,13 @@ def sample(model, positive, latent, seed, steps, sampler_name, scheduler,
                                      scheduler=scheduler, steps=steps, denoise=1.0))[0]
     sampled = unpack(execute_node(stock("SamplerCustomAdvanced"), noise=noise, guider=guider,
                                   sampler=sampler, sigmas=sigmas, latent_image=latent))[0]
-    images = unpack(execute_node(stock("VAEDecode"), samples=sampled, vae=vae))[0]
+    dwd = _dwd_decode_node(model)
+    if dwd is not None:
+        images = unpack(execute_node(dwd, samples=sampled))[0]
+        log.info("[PulseStudio] the frames came from the model's pi-H3 DWD head; "
+                 "no VAE decode")
+    else:
+        images = unpack(execute_node(stock("VAEDecode"), samples=sampled, vae=vae))[0]
     audio = unpack(execute_node(stock("VAEDecodeAudio"), samples=sampled, vae=audio_vae))[0]
     return sampled, images, audio
 

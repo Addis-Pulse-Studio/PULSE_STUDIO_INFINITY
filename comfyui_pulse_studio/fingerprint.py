@@ -63,6 +63,8 @@ __all__ = [
     "patch_chain_summary",
     "patch_warnings",
     "NO_PATCHES_WARNING",
+    "DWD_HEAD_KEY",
+    "dwd_head_present",
 ]
 
 #: Name fragments that identify a pack, checked case-insensitively against key
@@ -95,11 +97,33 @@ PACK_FRAGMENTS = (
 #:     `attention_override` with its settings unread, so VSA at 10% and sol-attn
 #:     at tau 1.3 hashed the same.
 #:   * ComfyUI-HyperFlow records its adapter in `model_options["hyperflow"]`.
+#:   * ComfyUI-piFlow's pi-H3 DWD adapters replace the DiT's `_run_blocks` with
+#:     `patch_minimax_h3_dwd.<locals>.run_blocks_and_decode`, which decodes the
+#:     frames at the last step. The film's frames then come from that head, not
+#:     the VAE, so a DWD model must not share a key with the same weights decoded
+#:     by the VAE.
 EXTRA_FRAGMENTS = (
     ("block_sparse", ("nodes_sparse_attention", "block_sparse_attention",
                       "sparseattnpatch")),
     ("hyperflow", ("hyperflow",)),
+    ("dwd", ("minimax_h3_dwd", "lakonlab_dwd", "run_blocks_and_decode")),
 )
+
+#: Where ComfyUI-piFlow files a pi-H3 DWD head among a ModelPatcher's additional
+#: models (`set_additional_models`). Its `DWD Decode` node returns the frames the
+#: head decoded for a sampled latent.
+DWD_HEAD_KEY = "lakonlab_dwd"
+
+
+def dwd_head_present(model):
+    """Whether `model` carries a LakonLab DWD head (a pi-H3 DWD adapter). Never raises."""
+    getter = getattr(model, "get_additional_models_with_key", None)
+    if not callable(getter):
+        return False
+    try:
+        return bool(getter(DWD_HEAD_KEY))
+    except Exception:
+        return False
 
 #: Attention override slot. Verified against ComfyUI core
 #: (comfy/ldm/modules/attention.py dispatches through it) and against KJNodes.
